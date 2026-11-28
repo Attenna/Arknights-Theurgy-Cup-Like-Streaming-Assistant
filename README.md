@@ -247,4 +247,4 @@ godot_console.exe --path <项目> -- --scene streaming_arena
 
 ---
 
-**项目状态**: 活跃开发中 | **Godot**: 4.5.1 (mono) | **内核契约**: core 2.0.0 | **许可证**: Apache 2.0
+**项目状态**: 活跃开发中 | **Godot**: 4.5.1 (mono) | **内核 core**: 2.0.0 | **API 契约**: 2.1.0 | **许可证**: Apache 2.0

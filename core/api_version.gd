@@ -12,7 +12,9 @@ class_name ApiVersion
 extends RefCounted
 
 ## 当前内核 API 契约版本。破坏性变更升 major；向后兼容新增升 minor；修正升 patch。
-const CURRENT := "2.0.0"
+## 2.1.0：plugin.json 的 dependencies 支持对象形式版本范围（{id, version}），
+##        字符串形式语义不变，属向后兼容新增（详见 framework/docs/api-version.md）。
+const CURRENT := "2.1.0"
 
 ## 解析 "major.minor.patch"；非法返回空字典。
 static func parse(text: String) -> Dictionary:

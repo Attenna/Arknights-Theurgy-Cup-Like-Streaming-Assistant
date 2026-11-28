@@ -5,7 +5,8 @@
 
 ## 当前版本
 
-唯一权威来源是 `core/api_version.gd` 的 `ApiVersion.CURRENT`，当前为 **`2.0.0`**。
+唯一权威来源是 `core/api_version.gd` 的 `ApiVersion.CURRENT`，当前为 **`2.1.0`**
+（`2.1.0` 相对 `2.0.0` 只做了向后兼容新增：`dependencies` 支持对象形式版本范围，见下节）。
 `kernel.gd` 的 `CORE_VERSION` 是内核自身版本，与 API 契约版本是两个概念。
 
 ## 版本语义（semver）
@@ -39,12 +40,36 @@
 
 不支持 `^`、`~`、`*`、逗号分隔等写法；解析失败按不兼容处理。
 
+## 依赖版本范围（`dependencies`）
+
+`dependencies` 有两种写法，**字符串形式语义完全没变**（只校验依赖 id 存在）：
+
+```json
+"dependencies": ["control_panel_base"]
+```
+
+需要表达版本要求时用对象形式，`version` 的语法与 `api_version` **完全相同**（同一套范围解析）：
+
+```json
+"dependencies": [
+  { "id": "control_panel_base", "version": ">=1.2.0 <2.0.0" }
+]
+```
+
+- 校验对象是**依赖插件 `plugin.json` 的 `version`**（不是内核 `api_version`）。
+- 不满足 → 与「缺少依赖」同一路径阻塞（无半加载），原因：
+  `依赖版本不兼容: control_panel_base 需要 >=1.2.0 <2.0.0，实际 1.0.0`。
+- 依赖清单**未声明 `version`** → 同样阻塞，原因写作 `实际 (未声明)`。
+- 裸版本 `"1.2.0"` 沿用同一套简写规则：等价于「同 major 且不低于 1.2.0」。
+- 扫描阶段（给出阻塞清单）与唯一加载入口（热重载 / 补加载兜底）都会校验。
+
 ## 加载行为
 
 1. `PluginManager` 在依赖解析阶段校验每个清单：
    - 缺少 `api_version` → 阻塞，原因 `缺少 api_version（需声明兼容范围）`；
    - 范围非法或不满足 → 阻塞，原因 `API 版本不兼容: 声明 <范围>，核心 <版本>`；
-   - 依赖了被阻塞插件的插件 → 传递阻塞。
+   - 依赖了被阻塞插件的插件 → 传递阻塞；
+   - 依赖声明的版本范围不满足 → 阻塞，原因 `依赖版本不兼容: <id> 需要 <范围>，实际 <版本>`。
 2. 阻塞信息以 `push_error` 输出（可读的插件 id、声明范围、核心版本），并进入
    `PluginManager.get_blocked_plugins()`；不会注册任何场景 / 面板能力。
 3. 直接调用 `_load_plugin`（热重载、测试、补加载）时再次校验；不兼容返回 `false`，

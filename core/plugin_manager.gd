@@ -149,8 +149,8 @@ func _scan_manifests(root_path: String) -> Array:
 	dir.list_dir_end()
 	return result
 
-## 归一化清单依赖声明：兼容字符串与 {id, ...} 对象。
-## v1 仅按 id 校验存在性，不校验版本（项目无 semver 工具，避免误杀）。
+## 归一化清单依赖声明：兼容字符串与 {id, ...} 对象，**只取 id**（供依赖图与级联重载使用）。
+## 版本范围由 _dependency_version_range 单独解析，在 _resolve_load_order / _load_plugin 校验。
 func _manifest_dependencies(manifest: Dictionary) -> Array:
 	var result: Array = []
 	for dep in manifest.get("dependencies", []):
@@ -159,6 +159,28 @@ func _manifest_dependencies(manifest: Dictionary) -> Array:
 		elif dep is Dictionary and dep.has("id"):
 			result.append(str(dep["id"]))
 	return result
+
+## 读取清单中指定依赖声明的版本范围。
+## 字符串形式依赖（或对象未写 version）返回空串 = 不校验版本（保持旧语义）。
+func _dependency_version_range(manifest: Dictionary, dep_id: String) -> String:
+	for dep in manifest.get("dependencies", []):
+		if dep is Dictionary and str(dep.get("id", "")) == dep_id:
+			return str(dep.get("version", "")).strip_edges()
+	return ""
+
+## 校验依赖版本范围：范围为空（未声明）→ 通过，返回空串。
+## 依赖插件自身未声明 version 时按「(未声明)」报不兼容，与「缺少依赖」同路径阻塞（无半加载）。
+## 复用 ApiVersion 的范围语法，因此 "1.2.0" 裸版本等价于「同 major 且不低于 1.2.0」。
+func _dependency_version_problem(dep_id: String, version_range: String, dep_version: String) -> String:
+	var text := version_range.strip_edges()
+	if text.is_empty():
+		return ""
+	var actual := dep_version.strip_edges()
+	if actual.is_empty():
+		return "依赖版本不兼容: %s 需要 %s，实际 (未声明)" % [dep_id, text]
+	if not ApiVersion.is_compatible(text, actual):
+		return "依赖版本不兼容: %s 需要 %s，实际 %s" % [dep_id, text, actual]
+	return ""
 
 ## 依赖解析 + 拓扑排序：
 ## - 按 id 去重（先扫描者优先，重复项日志丢弃）；
@@ -180,12 +202,18 @@ func _resolve_load_order(all: Array) -> Array:
 	for id in by_id.keys():
 		deps[id] = _manifest_dependencies(by_id[id].manifest)
 		priority[id] = int(by_id[id].manifest.get("load_priority", 0))
-	# 1) 缺失依赖 / API 版本不兼容 → 直接阻塞
+	# 1) 缺失依赖 / 依赖版本不兼容 / API 版本不兼容 → 直接阻塞
 	var blocked_ids: Dictionary = {}   # id -> reason
 	for id in deps.keys():
 		for dep in deps[id]:
 			if not by_id.has(dep):
 				blocked_ids[id] = "缺少依赖: %s" % dep
+				continue
+			var dep_problem := _dependency_version_problem(dep,
+					_dependency_version_range(by_id[id].manifest, dep),
+					str(by_id[dep].manifest.get("version", "")))
+			if not dep_problem.is_empty():
+				blocked_ids[id] = dep_problem
 		if blocked_ids.has(id):
 			continue
 		var declared := str(by_id[id].manifest.get("api_version", "")).strip_edges()
@@ -304,6 +332,20 @@ func _load_plugin(res_dir: String, manifest: Dictionary, origin: String = "", fr
 	if _plugins.has(plugin_id):
 		push_warning("[PluginManager] 插件 id 重复，跳过: %s" % plugin_id)
 		return false
+
+	# 依赖版本范围复查：热重载 / 补加载不经过 _resolve_load_order，必须由唯一加载入口兜底，
+	# 否则「依赖被换成不兼容版本」时会出现半加载。缺失依赖由扫描阶段与重载预检拦截，
+	# 这里只校验「已就绪依赖」的版本（依赖清单未声明 version 也按不兼容阻塞）。
+	for dep in _manifest_dependencies(manifest):
+		if not _plugins.has(dep):
+			continue
+		var dep_problem := _dependency_version_problem(dep,
+				_dependency_version_range(manifest, dep),
+				str(_plugins[dep].get("manifest", {}).get("version", "")))
+		if not dep_problem.is_empty():
+			push_warning("[PluginManager] 插件被阻塞，不加载: %s — %s" % [plugin_id, dep_problem])
+			plugin_loaded.emit(plugin_id, false)
+			return false
 
 	var provides := _normalize_provides(manifest)
 	var instance := _instantiate_entry(res_dir, plugin_id)
