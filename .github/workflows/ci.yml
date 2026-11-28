@@ -55,10 +55,36 @@ jobs:
 
       - name: 附加检查 core/ 不得认识具体插件
         run: |
+          set -euo pipefail
           # 内核零插件可启动：core/ 代码不得出现任何具体插件 id 字符串。
-          # 新增插件 id 时在此追加（维护点；仅限真实存在的 mods/ 插件目录名）。
-          ids='streaming_arena|control_panel_base|scene_manager_panel|test_pair_a|test_pair_b'
-          hits=$(grep -rnE "$ids" core --include='*.gd' || true)
+          # 插件 id 的唯一真相是 shiyingshi-dist/manifest.json（AGENTS.md 第 9 节）：
+          # 本 job 现场拉取并生成正则，新增插件无需改内核仓库 CI。
+          url="https://raw.githubusercontent.com/Attenna/shiyingshi-dist/main/manifest.json"
+          manifest="$RUNNER_TEMP/dist-manifest.json"
+          # 拉取失败必须让 job 失败：门禁不允许静默跳过，也不退回硬编码列表。
+          if ! curl -fsSL --retry 3 --retry-delay 2 -o "$manifest" "$url"; then
+            echo "::error::无法获取 dist manifest（$url）：门禁失败，不允许静默跳过"
+            exit 1
+          fi
+          ids_file="$RUNNER_TEMP/plugin-ids.txt"
+          python3 - "$manifest" "$ids_file" <<'PY'
+          import json
+          import sys
+
+          manifest_path, out_path = sys.argv[1], sys.argv[2]
+          with open(manifest_path, encoding="utf-8") as handle:
+              manifest = json.load(handle)
+          ids = [entry["id"] for entry in manifest.get("plugins", []) if entry.get("id")]
+          if not ids:
+              sys.exit("dist manifest 未包含任何插件 id，拒绝以空清单通过门禁")
+          # tests/fixtures/_test_pair_* 是内核自带夹具，不在 dist manifest 内，单独并入。
+          ids += ["test_pair_a", "test_pair_b"]
+          with open(out_path, "w", encoding="utf-8") as out:
+              out.write("|".join(ids))
+          PY
+          ids="$(cat "$ids_file")"
+          echo "扫描 id 清单: $ids"
+          hits=$(grep -rnE "(${ids})" core --include='*.gd' || true)
           if [ -n "$hits" ]; then
             echo "::error::附加违例：core/ 内出现具体插件 id 字符串（内核不得认识任何具体插件）"
             echo "$hits"
