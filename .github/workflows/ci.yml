@@ -84,7 +84,11 @@ jobs:
           PY
           ids="$(cat "$ids_file")"
           echo "扫描 id 清单: $ids"
-          hits=$(grep -rnE "(${ids})" core --include='*.gd' || true)
+          # 词边界（\b）：id 清单来自外部可变的 dist manifest，将来出现短 id（如 data）
+          # 时，裸子串匹配会让 core/ 里无关普通单词命中，把门禁变成假红。
+          # 取舍：不再命中「id 嵌在更长标识符里」的写法（如 foo_life_game），
+          # 但仍覆盖现实违例形态（id 作为独立 token / 字符串出现在 core/）。
+          hits=$(grep -rnE "\b(${ids})\b" core --include='*.gd' || true)
           if [ -n "$hits" ]; then
             echo "::error::附加违例：core/ 内出现具体插件 id 字符串（内核不得认识任何具体插件）"
             echo "$hits"
