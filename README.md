@@ -24,10 +24,14 @@ core/ + src/ ──导出──▶ exe + .pck        ← 纯核心
 
 插件仓库（独立维护，tag 由 dist manifest 固定）：
 
+> **插件清单以 `shiyingshi-dist` 的 `manifest.json` 为唯一真相**——本表只是导读，
+> 是否被交付组装、固定到哪个 tag，一律以那份 manifest 为准。
+
 | 插件 | 仓库 | 类型 | 说明 |
 |------|------|------|------|
 | `streaming_arena` | `shiyingshi-plugin-streaming-arena` | 直播场景 | 比赛场（素材 / 字体 / 着色器全自携带的实例模板） |
 | `main_vision` | `shiyingshi-plugin-main-vision` | 直播场景 | 主视觉 |
+| `life_game` | `shiyingshi-plugin-life-game` | 直播场景（装饰组件） | 可嵌入的康威生命游戏：X×X 格点、可调推演速度、多层 shader 叠加 |
 | `control_panel_base` | `shiyingshi-plugin-control-panel-base` | 面板（基底） | 控制面板骨架，装载所有 `slot="control_panel"` 二级面板 |
 | `scene_manager_panel` | `shiyingshi-plugin-scene-manager-panel` | 面板（二级） | 依赖基底，列出全部已注册直播场景供选择播出 |
 | `player_database` | `shiyingshi-plugin-player-database` | 面板（二级）+ 数据 | SQLite 选手 / 队伍 / 解说数据库，自动同步 `userdata` 契约 JSON（自带 Windows x64 godot-sqlite 原生扩展） |
@@ -77,6 +81,10 @@ godot_console.exe --path <项目> -- --scene streaming_arena
 | 打包全部插件 | Windows：`.\export_mods.ps1`（`-Name <id>` 单个）；Linux / macOS：`./export_mods.sh <id>` | `builds/mods/<id>_<版本>.zip` |
 | 安装插件 | 解压 zip 到 `{exe}/mods/` | 文件夹即安装 |
 
+> `export_mods.*` 与上表的 zip 仅用于**本地开发调试**（源目录 `plugins/`）；**正式发布**
+> 一律由 `shiyingshi-dist` 按 `manifest.json` + 各插件仓库 tag 组装，见
+> [导出指南](framework/docs/导出指南.md) 与 [开发工作流](framework/docs/开发工作流.md) §5.5。
+
 ## 项目结构
 
 ```
@@ -97,6 +105,7 @@ godot_console.exe --path <项目> -- --scene streaming_arena
 |------|------|
 | [AGENTS.md](AGENTS.md) | AI 协作规范：最小改动原则、目录禁区、验证流程、已知坑 |
 | [代码库导览](framework/docs/代码库导览.md) | 项目全貌：核心理念、启动顺序、内核服务、插件契约、数据根与阅读路径 |
+| [开发工作流](framework/docs/开发工作流.md) | 从环境到发布的可执行流水线：仓库分工、日常循环、插件开发、测试门禁、发布与排查 |
 | [API 契约版本](framework/docs/api-version.md) | api_version 语义、范围语法与不兼容时的阻塞行为 |
 | [插件开发指南](framework/docs/插件开发指南.md) | plugin.json 契约、生命周期、资源自携带、依赖解析、热重载边界 |
 | [控制面板插件约定](framework/docs/控制面板插件约定.md) | 基底 + 二级面板架构、挂载约定、新增二级面板步骤 |
