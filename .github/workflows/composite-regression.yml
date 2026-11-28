@@ -1,0 +1,155 @@
+# 组合回归：core main × 当期插件 tag（issue #65）
+#
+# 为什么需要：现有验证都是「插件侧触发」——插件仓库在自己的 CI 里检出 core 的某个 ref
+# （例如 shiyingshi-plugin-life-game 的 smoke.yml matrix core_ref）。内核 main 的改动
+# 不会主动验证插件组合：契约被改坏后，只能等到某个插件被 push、或有人手动触发 dist 的
+# release workflow 才暴露。
+#
+# 本 workflow 每日定时 + 手动触发：
+#   1. 检出主干核 core（即本仓库默认分支）；
+#   2. 按 shiyingshi-dist/manifest.json 的 ref 检出全部启用插件到 plugins/<id>/；
+#   3. 无头启动，逐 id 断言「插件已加载并启用: <id>」且无 SCRIPT ERROR。
+#
+# 为什么是 windows-latest（明示决定，不是默认）：
+#   - 本项目只发布 Windows Desktop（export_presets.cfg 唯一预设），dist 的 release
+#     workflow 也跑在 windows-latest；
+#   - player_database 自带 godot-sqlite 原生扩展，native/gdsqlite.gdextension 只声明
+#     windows.debug/release.x86_64，native/ 下只有 .dll（无 .so）；其 plugin.gd 的 on_load
+#     在扩展加载失败时直接 push_error 并 return false（不降级）。
+#   因此在 ubuntu runner 上 player_database 必然「on_load 失败」、永不打印「已加载并启用」，
+#   逐 id 断言会每晚必红 —— 常红门禁比没有门禁更糟。在 Linux 上验证 Windows-only 原生扩展，
+#   相当于测一个不存在的目标（本机 Windows 实测：6 个插件全部「已加载并启用」）。
+#
+# 断言是硬断言：任一步失败（manifest 拉取、插件检出、任一 id 未加载、出现 SCRIPT ERROR）
+# 都会让 job 失败 —— 宁可红，也不静默跳过 / 不加 allowlist 放水。
+name: 组合回归（core main × 当期插件 tag）
+
+on:
+  schedule:
+    # 每日 UTC 20:17（北京时间次日 04:17），错开整点避免 runner 拥塞
+    - cron: "17 20 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # Windows runner 默认 shell 是 pwsh；显式声明避免继承差异
+    shell: pwsh
+
+jobs:
+  assemble-smoke:
+    name: 组装 + 无头冒烟（Windows）
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 读取 dist manifest（插件 id / repo / ref）
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # 插件清单的唯一真相是 shiyingshi-dist/manifest.json（AGENTS.md 第 9 节）。
+          # 拉取失败必须让 job 失败：组合回归不允许静默跳过。
+          $url = 'https://raw.githubusercontent.com/Attenna/shiyingshi-dist/main/manifest.json'
+          $manifest = Join-Path $env:RUNNER_TEMP 'dist-manifest.json'
+          try {
+            Invoke-WebRequest -Uri $url -OutFile $manifest -UseBasicParsing
+          } catch {
+            Write-Host "::error::无法获取 dist manifest（$url）：组合回归失败，不允许静默跳过"
+            throw
+          }
+          $config = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json
+          $rows = @()
+          foreach ($entry in $config.plugins) {
+            if ($null -ne $entry.enabled -and -not $entry.enabled) { continue }
+            if (-not $entry.id -or -not $entry.repo -or -not $entry.ref) {
+              throw "dist manifest 条目缺少 id / repo / ref: $($entry | ConvertTo-Json -Compress)"
+            }
+            $rows += [pscustomobject]@{
+              id     = [string]$entry.id
+              repo   = [string]$entry.repo
+              ref    = [string]$entry.ref
+              subdir = if ($entry.subdir) { [string]$entry.subdir } else { '.' }
+            }
+          }
+          if ($rows.Count -eq 0) { throw 'dist manifest 未包含任何启用的插件，拒绝以空组合通过回归' }
+          $rows | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'plugins.json') -Encoding UTF8
+          Write-Host '待验证组合：'
+          foreach ($row in $rows) { Write-Host "  $($row.id) <- $($row.repo)@$($row.ref)" }
+
+      - name: 检出插件（按 manifest 的 ref）
+        run: |
+          # 原生命令（git）的 stderr 在 Windows PowerShell 5.1 会被包成异常，pwsh 7 不会；
+          # 这里统一用显式 $LASTEXITCODE 判定，保证两种 shell 行为一致。
+          $ErrorActionPreference = 'Continue'
+          $rows = Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'plugins.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+          New-Item -ItemType Directory -Force -Path plugins | Out-Null
+          foreach ($row in $rows) {
+            $tmp = Join-Path $env:RUNNER_TEMP "repo-$($row.id)"
+            if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
+            Write-Host "检出 $($row.id): $($row.repo)@$($row.ref)"
+            git -c advice.detachedHead=false clone --quiet --depth 1 --branch $row.ref $row.repo $tmp
+            if ($LASTEXITCODE -ne 0) {
+              # ref 不是分支 / tag（例如裸 commit）：回退到 fetch + detach 检出
+              Write-Host "  ref 不是分支/tag，回退到 commit 检出: $($row.ref)"
+              if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
+              git clone --quiet --depth 1 $row.repo $tmp
+              if ($LASTEXITCODE -ne 0) { throw "git clone 失败: $($row.repo)" }
+              git -C $tmp fetch --quiet --depth 1 origin $row.ref
+              if ($LASTEXITCODE -ne 0) { throw "git fetch 失败: $($row.ref)" }
+              git -C $tmp checkout --quiet --detach FETCH_HEAD
+              if ($LASTEXITCODE -ne 0) { throw "git checkout 失败: $($row.ref)" }
+            }
+            $src = if ($row.subdir -eq '.') { $tmp } else { Join-Path $tmp $row.subdir }
+            if (-not (Test-Path -LiteralPath (Join-Path $src 'plugin.json'))) {
+              throw "插件缺少 plugin.json: $($row.id)（$src）"
+            }
+            $dest = Join-Path 'plugins' $row.id
+            New-Item -ItemType Directory -Force -Path $dest | Out-Null
+            Copy-Item -Path (Join-Path $src '*') -Destination $dest -Recurse -Force
+            # 插件仓库自带的 workflow 与本组合无关，去掉避免嵌套 CI 目录干扰
+            $nested = Join-Path $dest '.github'
+            if (Test-Path -LiteralPath $nested) { Remove-Item -LiteralPath $nested -Recurse -Force }
+          }
+          Write-Host '已放入插件：'
+          Get-ChildItem plugins -Directory | ForEach-Object { Write-Host "  $($_.Name)" }
+
+      - name: 安装 Godot 4.5.1 mono
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest -Uri 'https://github.com/godotengine/godot/releases/download/4.5.1-stable/Godot_v4.5.1-stable_mono_win64.zip' -OutFile godot.zip
+          Expand-Archive -Path godot.zip -DestinationPath tools
+          $godot = (Get-ChildItem tools -Recurse -Filter '*_console.exe' | Select-Object -First 1).FullName
+          if (-not $godot) { throw '未找到 Godot console 可执行文件' }
+          Write-Host "GODOT_BIN=$godot"
+          "GODOT_BIN=$godot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: 导入项目资源
+        run: |
+          $ErrorActionPreference = 'Continue'
+          & $env:GODOT_BIN --headless --path . --import 2>&1 | ForEach-Object { "$_" } | ForEach-Object { Write-Host $_ }
+          if ($LASTEXITCODE -ne 0) { throw "导入失败（退出码 $LASTEXITCODE）" }
+
+      - name: 无头冒烟 + 逐 id 断言加载
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $rows = Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'plugins.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+          # 300 帧与仓库基线（--quit-after 300）一致：让 6 个插件走完 on_load / on_enable，
+          # 包括 player_database 在 on_enable 里的 import_from_json / export_to_json。
+          $log = & $env:GODOT_BIN --headless --path . --quit-after 300 2>&1 | ForEach-Object { "$_" }
+          $log | ForEach-Object { Write-Host $_ }
+          $fail = $false
+          foreach ($row in $rows) {
+            if ($log -match [regex]::Escape("插件已加载并启用: $($row.id)")) {
+              Write-Host "OK: $($row.id) 已加载"
+            } else {
+              Write-Host "::error::组合回归失败：插件未加载: $($row.id)（看上方日志的阻塞原因）"
+              $fail = $true
+            }
+          }
+          if ($log -match 'SCRIPT ERROR') {
+            Write-Host '::error::组合回归失败：日志出现 SCRIPT ERROR'
+            $fail = $true
+          }
+          if ($fail) { exit 1 }

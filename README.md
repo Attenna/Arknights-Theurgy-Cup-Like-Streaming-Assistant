@@ -111,6 +111,7 @@ godot_console.exe --path <项目> -- --scene streaming_arena
 | [控制面板插件约定](framework/docs/控制面板插件约定.md) | 基底 + 二级面板架构、挂载约定、新增二级面板步骤 |
 | [导出指南](framework/docs/导出指南.md) | 导出纯核心、插件打包、发布布局与验证清单 |
 | [Git 工作规范](framework/docs/Git工作规范.md) | 分支模型、提交信息规范、冲突预防、仓库演进路线 |
+| [更新日志](CHANGELOG.md) | 内核 API 契约的版本变更，以及每条变更下插件作者需要做什么 |
 
 ## 数据规范（DataService 契约 v1）
 
