@@ -80,10 +80,14 @@ src/
 
 插件源码不在本仓库，各自独立仓库维护，由 `shiyingshi-dist` 组装：
 
+> **插件清单以 `shiyingshi-dist` 的 `manifest.json` 为唯一真相**——下表只是导读，
+> 是否参与交付组装、固定到哪个 tag，一律以那份 manifest 为准。
+
 | 插件 | 仓库 |
 |---|---|
 | `streaming_arena` | `shiyingshi-plugin-streaming-arena` |
 | `main_vision` | `shiyingshi-plugin-main-vision` |
+| `life_game` | `shiyingshi-plugin-life-game` |
 | `control_panel_base` | `shiyingshi-plugin-control-panel-base` |
 | `scene_manager_panel` | `shiyingshi-plugin-scene-manager-panel` |
 | `player_database` | `shiyingshi-plugin-player-database` |
