@@ -3,7 +3,8 @@
 本文件面向在本仓库工作的 AI 助手（Agent）。遵守以下规则可避免绝大多数历史已踩过的坑。
 人类协作者同样适用。开发约定详见 [`framework/docs/插件开发指南.md`](framework/docs/插件开发指南.md)，
 控制面板约定见 [`framework/docs/控制面板插件约定.md`](framework/docs/控制面板插件约定.md)，
-分支与提交规范见 [`framework/docs/Git工作规范.md`](framework/docs/Git工作规范.md)。
+分支与提交规范见 [`framework/docs/Git工作规范.md`](framework/docs/Git工作规范.md)，
+从环境到发布的完整流水线见 [`framework/docs/开发工作流.md`](framework/docs/开发工作流.md)。
 
 ---
 
