@@ -2,6 +2,9 @@
 .godot/
 .import/
 
+# 本地插件开发目录：插件源码在各自独立仓库，克隆到这里只为运行调试，永不提交
+/plugins/
+
 # Trae workspace artifacts
 .trae/
 
